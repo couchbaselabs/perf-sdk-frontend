@@ -1,3 +1,5 @@
+import { toDatabaseLanguage } from '@/src/lib/config/constants'
+
 // Types for SDK version data
 export interface SdkVersion {
   id: string
@@ -190,6 +192,11 @@ export const QUARKUS_PERF_LANGUAGES = {
 } as const
 
 export type QuarkusRuntime = keyof typeof QUARKUS_PERF_LANGUAGES
+
+// The impl.language an SDK's charts query. perfLanguage replaces the SDK name (Quarkus runtimes).
+export function getChartLanguage(sdkId: string, perfLanguage?: string): string {
+  return toDatabaseLanguage(perfLanguage || getSdkVersionById(sdkId)?.name || 'Java')
+}
 
 // Quarkus perf versions are extension versions, so the Java SDK version from
 // impl.image.sdkVersion is shown next to them. Other SDKs keep the raw version.

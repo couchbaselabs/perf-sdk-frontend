@@ -4,7 +4,7 @@ import React from "react"
 import { Badge } from "@/src/components/ui/badge"
 import { BarChart4 } from "lucide-react"
 import DashboardResults from "@/src/components/shared/dashboard-results"
-import { getSdkVersionById } from "@/src/lib/sdk-version-service"
+import { getChartLanguage, getSdkVersionById } from "@/src/lib/sdk-version-service"
 import {
   CORE_OPERATIONS,
   SCALING_OPERATIONS,
@@ -27,6 +27,8 @@ interface OperationsSectionProps {
   // DB impl.language to query and show, when it differs from the SDK name (Quarkus runtimes)
   perfLanguage?: string;
   clusterVersion: string;
+  // The performer versions the SDK has runs for. Each chart has its own selection.
+  availablePerformerVers: number[];
   excludeSnapshots: boolean;
   excludeGerrit: boolean;
   selectedMetric: string;
@@ -47,6 +49,7 @@ export default function OperationsSection({
   currentSdk,
   perfLanguage,
   clusterVersion,
+  availablePerformerVers,
   excludeSnapshots,
   excludeGerrit,
   selectedMetric,
@@ -63,7 +66,7 @@ export default function OperationsSection({
   toggleApiComparison,
 }: OperationsSectionProps) {
   const sdkInfo = getSdkVersionById(currentSdk)
-  const language = perfLanguage || sdkInfo?.name || 'Java'
+  const language = getChartLanguage(currentSdk, perfLanguage)
   const sdkName = perfLanguage || sdkInfo?.name
   const sdkApiComparisons = (SDK_API_COMPARISONS as Record<string, readonly { id: string; title: string; description: string }[]>)[currentSdk] ?? []
 
@@ -108,6 +111,7 @@ export default function OperationsSection({
             <div key={operation.id} className="mb-6">
               <DashboardResults
                 input={dashboardInput}
+                availablePerformerVers={availablePerformerVers}
                 title={`${operation.title} - ${sdkName}`}
                 description={operation.description}
                 keyProp={`${operation.id}-${currentSdk}-${excludeSnapshots}-${excludeGerrit}-${clusterVersion}-${reloadTrigger}`}
@@ -151,6 +155,7 @@ export default function OperationsSection({
             <div key={operation.id} className="mb-6">
               <DashboardResults
                 input={dashboardInput}
+                availablePerformerVers={availablePerformerVers}
                 title={`${operation.title} - ${sdkName}`}
                 description={operation.description}
                 keyProp={`${operation.id}-${currentSdk}-${excludeSnapshots}-${excludeGerrit}-${clusterVersion}-${reloadTrigger}`}
@@ -199,6 +204,7 @@ export default function OperationsSection({
             <div key={metric.id} className="mb-6">
               <DashboardResults
                 input={dashboardInput}
+                availablePerformerVers={availablePerformerVers}
                 title={`${metric.title} - ${sdkName}`}
                 description={metric.description}
                 keyProp={`${metric.id}-${currentSdk}-${excludeSnapshots}-${excludeGerrit}-${clusterVersion}-${reloadTrigger}`}
@@ -252,6 +258,7 @@ export default function OperationsSection({
             <div key={operation.id} className="mb-6">
               <DashboardResults
                 input={dashboardInput}
+                availablePerformerVers={availablePerformerVers}
                 title={`${operation.title} (${operation.threads} thread${operation.threads > 1 ? 's' : ''}) - ${sdkName}`}
                 description={operation.description}
                 keyProp={`${operation.id}-${currentSdk}-${excludeSnapshots}-${excludeGerrit}-${clusterVersion}-${reloadTrigger}`}
@@ -331,6 +338,7 @@ export default function OperationsSection({
             <div key={operation.id} className="mb-6">
               <DashboardResults
                 input={dashboardInput}
+                availablePerformerVers={availablePerformerVers}
                 title={`${operation.title} - ${sdkName}`}
                 description={operation.description}
                 keyProp={`${operation.id}-${currentSdk}-${excludeSnapshots}-${excludeGerrit}-${clusterVersion}-${reloadTrigger}`}

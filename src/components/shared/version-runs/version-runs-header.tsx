@@ -21,6 +21,7 @@ interface VersionRunsHeaderProps {
   systemMetric?: string | null
   transactionThreads?: string | null
   reactiveAPI?: string | null
+  performerVer: number
 }
 
 export default function VersionRunsHeader({
@@ -38,6 +39,7 @@ export default function VersionRunsHeader({
   systemMetric,
   transactionThreads,
   reactiveAPI,
+  performerVer,
 }: VersionRunsHeaderProps) {
   return (
     <div className="flex items-center justify-between mb-6">
@@ -47,6 +49,9 @@ export default function VersionRunsHeader({
           {runIdsParam
             ? `Showing selected run(s)`
             : `Showing all performance runs for version ${version}${clusterVersion ? ` on cluster ${clusterVersion}` : ''}${sdk ? ` with SDK ${sdk}` : ''}`}
+          <span className="ml-2 px-2 py-1 bg-gray-100 text-gray-800 rounded text-sm font-medium">
+            Performer version {performerVer}
+          </span>
           {horizontalScaling && (
             <span className="ml-2 px-2 py-1 bg-purple-100 text-purple-800 rounded text-sm font-medium">
               Horizontal Scaling: {horizontalScaling}

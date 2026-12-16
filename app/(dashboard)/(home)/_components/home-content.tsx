@@ -1,14 +1,16 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from "next/navigation"
-import { getSdkVersionById, QUARKUS_PERF_LANGUAGES, type QuarkusRuntime } from "@/src/lib/sdk-version-service"
+import { getChartLanguage, getSdkVersionById, QUARKUS_PERF_LANGUAGES, type QuarkusRuntime } from "@/src/lib/sdk-version-service"
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs"
 import { DEFAULT_CLUSTERS } from '@/src/lib/config/defaults'
 import { useRefreshHandler } from '@/src/shared/hooks/use-common-handlers'
 import { logger } from '@/src/lib/utils/logger'
-import { apiClient } from '@/src/lib/api-client-unified'
+import { usePerformerVersions } from '@/src/shared/hooks/use-performer-versions'
+import { buildChartCsvRows, CHART_CSV_HEADERS } from '@/src/lib/dashboard/chart-csv'
+import { exportToCSV } from '@/src/lib/utils/exports'
 
 // Import centralized constants
 import {
@@ -16,18 +18,14 @@ import {
   SCALING_OPERATIONS,
   SYSTEM_METRICS,
   TRANSACTION_OPERATIONS,
-  SDK_API_COMPARISONS,
-  ALL_OPERATIONS,
-  AVAILABLE_METRICS
+  SDK_API_COMPARISONS
 } from '@/src/lib/config/constants'
-
-// Import shared chart utilities
-import { sortVersions, calculateMetricValue, aggregateHomeChartData } from '@/src/shared/charts'
 
 // Import new sections
 import { HeaderSection } from './sections/HeaderSection'
 import { FiltersSection } from './sections/FiltersSection'
 import { TabsSection } from './sections/TabsSection'
+import { PerformerVersionsNotice } from './sections/PerformerVersionsNotice'
 
 interface HomeContentProps {
   initialData: {
@@ -63,29 +61,8 @@ export default function HomeContent({ initialData }: HomeContentProps) {
   const [quarkusRuntime, setQuarkusRuntime] = useState<QuarkusRuntime>("jvm")
   const perfLanguage = currentSdk === "quarkus" ? QUARKUS_PERF_LANGUAGES[quarkusRuntime] : undefined
 
-  // Derived from queries
-  const [allVersions, setAllVersions] = useState<string[]>([])
+  const performerVersions = usePerformerVersions(getChartLanguage(currentSdk, perfLanguage))
   const [reloadTrigger, setReloadTrigger] = useState(0)
-
-  // Load versions and clusters with React Query
-  const includeSnapshots = !excludeSnapshots
-  const versionsQuery = useQuery({
-    queryKey: ['versions', includeSnapshots],
-    queryFn: async ({ signal }) => apiClient.getVersions(includeSnapshots, signal),
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    staleTime: 0,
-  })
-
-
-  useEffect(() => {
-    if (versionsQuery.data?.success) {
-      setAllVersions(versionsQuery.data.data)
-      logger.debug('Loaded versions:', { count: versionsQuery.data.data.length, includeSnapshots })
-    }
-  }, [versionsQuery.data, includeSnapshots])
-
-
 
   // SDK change logging
   useEffect(() => {
@@ -129,7 +106,7 @@ export default function HomeContent({ initialData }: HomeContentProps) {
   const handleExcludeGerritChange = (checked: boolean) => setExcludeGerrit(checked)
   const { handleRefresh } = useRefreshHandler(async () => {
     // Charts refetch via the reloadTrigger bump (it is part of their keyProp).
-    await versionsQuery.refetch()
+    await performerVersions.refetch()
     setReloadTrigger(prev => prev + 1)
   })
   const activeClusterVersion = selectedClusterVersion || DEFAULT_CLUSTERS[0]
@@ -181,91 +158,10 @@ export default function HomeContent({ initialData }: HomeContentProps) {
     return `${perfLanguage || sdkInfo?.name || "SDK"} Performance: Cluster ${versionLabel}`
   }, [currentSdk, perfLanguage, selectedClusterVersion])
 
-  const exportAllData = useCallback(async () => {
-    // The 200-run dataset is only needed to build this CSV, so it is fetched on
-    // demand here rather than on every SDK switch.
-    const url = `/api/performance/runs?sdk=${currentSdk}&limit=200&excludeSnapshots=${excludeSnapshots}&excludeGerrit=true`
-    let runsData: any[] = []
-    try {
-      const response = await fetch(url, { cache: 'no-store' })
-      if (!response.ok) throw new Error(`API call failed: ${response.status} ${response.statusText}`)
-      const data = await response.json()
-      runsData = data.map((run: any) => ({
-        id: run.id,
-        datetime: run.datetime,
-        status: run.status || 'completed',
-        params: run.params || {},
-        language: run.language || run.sdk,
-        version: run.version,
-        sdk: run.sdk || run.language,
-        clusterVersion: run.clusterVersion,
-        workload: run.workload || 'default',
-        duration: run.duration || 0,
-        metrics: run.metrics || {
-          throughput: 0,
-          latency: { avg: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
-          operations: { total: 0, success: 0, failed: 0 },
-          memHeapUsedMB: 0,
-          threadCount: 0,
-          processCpu: 0
-        }
-      }))
-    } catch (err) {
-      logger.error('Export failed to load runs', err)
-      return
-    }
-
-    let relevantRuns = runsData.filter((run: any) => {
-      const clusterVersion = run.params?.cluster?.version || ''
-      const statusMatch = run.status === 'completed'
-      const clusterMatch = clusterVersion === selectedClusterVersion
-      const version: string = run.params?.impl?.version || ''
-      const isGerrit = version.startsWith('refs/')
-      return clusterMatch && statusMatch && !isGerrit
-    })
-    if (excludeSnapshots) {
-      relevantRuns = relevantRuns.filter(run => !run.params.impl?.version?.includes('-'))
-    }
-
-    const chartData = aggregateHomeChartData(
-      relevantRuns,
-      [selectedClusterVersion],
-      currentSdk,
-      selectedMetric,
-      allVersions,
-      [...ALL_OPERATIONS],
-      getSdkVersionById
-    )
-    if (!chartData) return
-
-    let csvContent = "data:text/csv;charset=utf-8,"
-    csvContent += "Category,Operation,SDK,SDK Version,Cluster Version,Metric,Value,Run Count,Run ID,DateTime\n"
-
-    const allOperations = [
-      ...CORE_OPERATIONS.map(op => ({ ...op, category: 'Core Operations' })),
-      ...SCALING_OPERATIONS.map(op => ({ ...op, category: 'Horizontal Scaling' })),
-      ...SYSTEM_METRICS.map(op => ({ ...op, category: 'System Metrics' })),
-      ...TRANSACTION_OPERATIONS.map(op => ({ ...op, category: 'Transactions' })),
-    ]
-
-    Object.entries(chartData).forEach(([operationId, data]) => {
-      const operation = allOperations.find((op) => op.id === operationId)
-      const sdkInfo = getSdkVersionById(currentSdk)
-      const selectedMetricInfo = AVAILABLE_METRICS.find(m => m.id === selectedMetric)
-
-      data.forEach((item) => {
-        csvContent += `${operation?.category || 'Unknown'},${operation?.title || operationId},${sdkInfo?.name || currentSdk},${item.name},${item.clusterName || 'Unknown'},${selectedMetricInfo?.label || selectedMetric},${item.value},${item.runCount},${item.runId},${item.datetime}\n`
-      })
-    })
-
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement("a")
-    link.setAttribute("href", encodedUri)
-    link.setAttribute("download", "comprehensive_performance_data.csv")
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-  }, [currentSdk, excludeSnapshots, selectedClusterVersion, selectedMetric, allVersions])
+  const exportAllData = useCallback(() => {
+    const charts = queryClient.getQueryCache().findAll({ queryKey: ['dashboardResults'], type: 'active' })
+    exportToCSV(buildChartCsvRows(charts), 'comprehensive_performance_data', [...CHART_CSV_HEADERS])
+  }, [queryClient])
 
   return (
     <>
@@ -308,6 +204,14 @@ export default function HomeContent({ initialData }: HomeContentProps) {
           currentSdk={currentSdk}
           perfLanguage={perfLanguage}
           clusterVersion={activeClusterVersion}
+          availablePerformerVers={performerVersions.available}
+          chartsNotice={performerVersions.available.length > 0 ? undefined : (
+            <PerformerVersionsNotice
+              status={performerVersions.status}
+              sdkName={perfLanguage || getSdkVersionById(currentSdk)?.name || "this SDK"}
+              onRetry={performerVersions.refetch}
+            />
+          )}
           excludeSnapshots={excludeSnapshots}
           excludeGerrit={excludeGerrit}
           reloadTrigger={reloadTrigger}

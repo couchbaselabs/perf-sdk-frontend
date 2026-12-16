@@ -8,6 +8,9 @@ import {
 } from '@/src/lib/dashboard/dashboard-query-types'
 import { COMMIT_GROUPING_SQL } from '@/src/lib/core-ui-utilities'
 
+// `params` must resolve to runs.params.
+const PERFORMER_VER_SQL = `params->'vars'->>'performerVer'`
+
 export function mapMerging(merging: MergingAlgorithm): 'avg' | 'max' | 'min' | 'sum' {
   if (merging === (global as any).MergingAlgorithm?.AVERAGE || String(merging) === 'Average') return 'avg'
   if (merging === (global as any).MergingAlgorithm?.MAXIMUM || String(merging) === 'Maximum') return 'max'
@@ -29,7 +32,8 @@ export function buildSimplifiedGraphQuery(
     // Side-by-side (currently unused by our UI but kept for parity)
     return `SELECT runs.id,
                    sub.value,
-                   ${groupByDbField} as grouping
+                   ${groupByDbField} as grouping,
+                   ${PERFORMER_VER_SQL} as performer_ver
             FROM (SELECT run_id,
                          ${mergingOp}(buckets.${columnName}) as value
                   FROM buckets join runs
@@ -38,13 +42,14 @@ export function buildSimplifiedGraphQuery(
                     AND buckets.time_offset_secs >= ${input.trimmingSeconds}
                   GROUP BY run_id) as sub
                    JOIN runs ON sub.run_id = runs.id
-            ORDER BY grouping, datetime asc`
+            ORDER BY grouping, performer_ver, datetime asc`
   }
 
   // Merged
   return `SELECT array_agg(run_id) as run_ids,
                  avg(sub.value) as value,
-                 ${groupByDbField} as grouping
+                 ${groupByDbField} as grouping,
+                 ${PERFORMER_VER_SQL} as performer_ver
           FROM (SELECT run_id,
                        ${mergingOp}(buckets.${columnName}) as value
                 FROM buckets join runs
@@ -53,8 +58,8 @@ export function buildSimplifiedGraphQuery(
                   AND buckets.time_offset_secs >= ${input.trimmingSeconds}
                 GROUP BY run_id) as sub
                  JOIN runs ON sub.run_id = runs.id
-          GROUP BY grouping
-          ORDER BY grouping`
+          GROUP BY grouping, performer_ver
+          ORDER BY grouping, performer_ver`
 }
 
 export function buildSimplifiedMetricQuery(
@@ -72,8 +77,8 @@ export function buildSimplifiedMetricQuery(
 
   return `WITH 
     r AS (SELECT * FROM runs WHERE id in ('${runIds.join("','")}')),
-    joined AS (SELECT ${COMMIT_GROUPING_SQL} AS groupBy, CAST(metrics.metrics::jsonb->>'${yAxis.metric}' AS FLOAT) AS metric FROM metrics JOIN r ON metrics.run_id = r.id)
-    SELECT groupBy AS grouping, ${mergingOp}(metric) AS value FROM joined GROUP BY groupBy;`
+    joined AS (SELECT ${COMMIT_GROUPING_SQL} AS groupBy, ${PERFORMER_VER_SQL} AS performer_ver, r.id AS run_id, CAST(metrics.metrics::jsonb->>'${yAxis.metric}' AS FLOAT) AS metric FROM metrics JOIN r ON metrics.run_id = r.id)
+    SELECT groupBy AS grouping, performer_ver, ${mergingOp}(metric) AS value, array_agg(DISTINCT run_id) AS run_ids FROM joined GROUP BY groupBy, performer_ver;`
 }
 
 // Build query for runs with buckets (used by full line graph)

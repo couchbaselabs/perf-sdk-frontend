@@ -3,20 +3,16 @@
 
 // Default cluster setting - import from centralized config
 import { DEFAULT_CLUSTER } from '@/src/lib/config/defaults'
-import { LANGUAGE_MAP } from '@/src/lib/config/constants'
+import { toDatabaseLanguage } from '@/src/lib/config/constants'
 
-// EXACT Vue dashboard vars - MUST MATCH Shared.vue defaultVarsWithoutHorizontalScaling
+// Vue dashboard vars - MUST MATCH Shared.vue defaultVarsWithoutHorizontalScaling, except for performerVer.
+// DashboardInput.performerVers selects that one.
 export const DEFAULT_VARS_WITHOUT_HORIZONTAL_SCALING = {
   // driverVer increases whenever the driver logic changes in a way that would meaningfully impact results.
   "driverVer": 6,
   
   // Most tests run for this time.
   "forSeconds": 300,
-  
-  // performerVer is meant to change whenever the performer's code changes in a way that would meaningfully impact
-  // results.  So each performer technically has its own performerVer, and it shouldn't really be useful to have it here.
-  // However, in practice we usually wipe the database results instead, so this is currently 1 for all performers.
-  "performerVer": 1,
   
   // Mainly affects Java - if there are multiple APIs, just use the default one.
   "api": "DEFAULT",
@@ -26,7 +22,7 @@ export const DEFAULT_VARS_WITHOUT_HORIZONTAL_SCALING = {
   "experimentName": null,
 }
 
-// EXACT Vue dashboard vars - MUST MATCH Shared.vue defaultVars
+// Vue dashboard vars - MUST MATCH Shared.vue defaultVars, except for performerVer
 export const DEFAULT_QUERY_VARS = {
   ...DEFAULT_VARS_WITHOUT_HORIZONTAL_SCALING,
   
@@ -90,6 +86,8 @@ export interface DashboardInput {
   excludeGerrit: boolean
   filterRuns: string
   selectedVersion?: string
+  // Only show runs with one of these vars.performerVer values. Absent means any.
+  performerVers?: number[]
 }
 
 // Error summary class
@@ -121,7 +119,7 @@ export function createKVOperationInput(
   metricColumn: string = "duration_average_us",
   clusterVersion?: string
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
 
   let workload: any
   let vars: any = DEFAULT_QUERY_VARS
@@ -173,7 +171,7 @@ export function createSystemMetricInput(
   excludeGerrit: boolean = true,
   clusterVersion?: string
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
 
   // CRITICAL FIX: Different mergingType for each metric to match Vue exactly
   let mergingType: string
@@ -224,7 +222,7 @@ export function createHorizontalScalingInput(
   metricColumn: string = "duration_average_us",
   clusterVersion?: string
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
 
   // Omit experimentName from vars to avoid over-filtering (many runs don't set it)
   const { experimentName: _omitExpName, ...varsBase } = DEFAULT_VARS_WITHOUT_HORIZONTAL_SCALING as any
@@ -268,7 +266,7 @@ export function createTransactionInput(
   clusterVersion?: string,
   metricColumn: string = "duration_average_us"
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
 
   return {
     hAxis: {
@@ -322,7 +320,7 @@ export function createTransactionReadOnlyInput(
   clusterVersion?: string,
   metricColumn: string = "duration_average_us"
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
 
   return {
     hAxis: {
@@ -372,7 +370,7 @@ export function createReactiveAPIInput(
   excludeGerrit: boolean = true,
   clusterVersion?: string
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
 
   return {
     hAxis: {
@@ -408,7 +406,7 @@ export function createHorizontalScalingReactiveInput(
   excludeGerrit: boolean = true,
   clusterVersion?: string
 ): DashboardInput {
-  const actualLanguage = LANGUAGE_MAP[language] || language
+  const actualLanguage = toDatabaseLanguage(language)
   
   // Use the same vars structure as regular horizontal scaling, but omit experimentName
   const { experimentName: _omitExpName, ...varsBase } = DEFAULT_VARS_WITHOUT_HORIZONTAL_SCALING as any

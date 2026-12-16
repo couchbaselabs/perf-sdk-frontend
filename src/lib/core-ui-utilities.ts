@@ -105,7 +105,8 @@ export function isMovingVersion(version: string | undefined | null): boolean {
 }
 
 /**
- * How many of a moving version's most recent commits get a bar on version charts.
+ * How many of a moving version's most recent commits get a bar on version charts,
+ * for each performer version.
  * fit-cli's ingest keeps the last MOVING_COMMITS_KEPT (10) commits per branch,
  * so this should not exceed that.
  */
@@ -166,13 +167,15 @@ const VERSION_KIND_ORDER: Record<VersionKind, number> = {
   other: 5,
 }
 
-function safeSemverCompare(version1: string, version2: string): number {
-  try {
-    return semver.compare(normalizeVersion(version1), normalizeVersion(version2))
-  } catch {
-    // Non-semver input (e.g. partial versions): fall back to a stable order.
-    return version1.localeCompare(version2)
-  }
+// Branch builds can be named after the branch: "3.11" counts as 3.11.0, and names
+// with no version number, such as "performer-batching", come after all numbered ones.
+function compareReleases(version1: string, version2: string): number {
+  const a = semver.parse(normalizeVersion(version1))
+  const b = semver.parse(normalizeVersion(version2))
+  if (a && b) return semver.compare(a, b)
+  if (a) return -1
+  if (b) return 1
+  return version1.localeCompare(version2)
 }
 
 // Ranking used to pick the single "latest" version to display. Released
@@ -201,10 +204,10 @@ export function isMoreRecentVersion(candidate: string, current: string): boolean
     return VERSION_RECENCY_RANK[candidateKind] > VERSION_RECENCY_RANK[currentKind]
   }
   if (candidateKind === 'release') {
-    return safeSemverCompare(candidate, current) > 0
+    return compareReleases(candidate, current) > 0
   }
   if (candidateKind === 'branch-snapshot') {
-    return safeSemverCompare(candidate.replace(/\.x$/, '.0'), current.replace(/\.x$/, '.0')) > 0
+    return compareReleases(candidate.replace(/\.x$/, '.0'), current.replace(/\.x$/, '.0')) > 0
   }
   return candidate.localeCompare(current) > 0
 }
@@ -224,11 +227,11 @@ export function versionCompare(version1: string, version2: string): number {
   }
 
   if (kind1 === 'release') {
-    return safeSemverCompare(version1, version2)
+    return compareReleases(version1, version2)
   }
   if (kind1 === 'branch-snapshot') {
     // Order "3.11.x" by its major.minor (treated as "3.11.0").
-    return safeSemverCompare(version1.replace(/\.x$/, '.0'), version2.replace(/\.x$/, '.0'))
+    return compareReleases(version1.replace(/\.x$/, '.0'), version2.replace(/\.x$/, '.0'))
   }
   // main / gerrit / ondemand / other: stable lexical order within the kind.
   return version1.localeCompare(version2)
@@ -236,10 +239,11 @@ export function versionCompare(version1: string, version2: string): number {
 
 /**
  * Normalizes a version string to make it compatible with semver.
- * E.g. handles "1.0.3-20241025.022106+960bdda", where the ".0" is illegal.
+ * E.g. handles "1.0.3-20241025.022106+960bdda", where the ".0" is illegal, and
+ * "3.11", which has no patch number.
  */
 function normalizeVersion(version: string): string {
-  return version.replace(/\.0(\d{5})/, '-$1')
+  return version.replace(/\.0(\d{5})/, '-$1').replace(/^\d+\.\d+$/, '$&.0')
 }
 
 /**

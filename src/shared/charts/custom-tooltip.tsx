@@ -96,6 +96,12 @@ export const CustomTooltip: React.FC<TooltipProps> = ({
         )
       })()}
 
+      {dataPoint.performerVer != null && (
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Performer version {dataPoint.performerVer}
+        </p>
+      )}
+
       {entries.map((entry: any, index: number) => {
         const item = entry.payload || {}
         const formatted = formatter

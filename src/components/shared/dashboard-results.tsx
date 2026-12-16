@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from "@/src/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card"
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/src/components/ui/card"
 import { Alert, AlertDescription, AlertTitle } from "@/src/components/ui/alert"
 import { Skeleton } from "@/src/components/ui/skeleton"
 import { RefreshCw, ChevronDown, ChevronUp, AlertTriangle, ExternalLink, Info, Copy, Check } from "lucide-react"
@@ -20,6 +20,8 @@ import { apiClient } from '@/src/lib/api-client-unified'
 import { AVAILABLE_METRICS } from '@/src/lib/config/constants'
 import { formatDate } from '@/src/lib/utils/formatting'
 import { formatPerfVersionLabel } from '@/src/lib/sdk-version-service'
+import { PerformerVersionSelect } from '@/src/components/shared/performer-version-select'
+import { usePerformerVerSelection } from '@/src/shared/hooks/use-performer-versions'
 
 // Types that were in dashboard-client.ts
 interface SingleRunInput {
@@ -41,6 +43,7 @@ interface DashboardResultsProps {
   keyProp?: string // For React key prop to force re-renders
   selectedMetric?: string // Current selected metric for refetching
   threads?: number // Thread count for dynamic badge display
+  availablePerformerVers?: number[] // Performer versions to choose from. Absent means no filter and no selector.
 }
 
 /**
@@ -125,7 +128,7 @@ const transformChartData = (chartData: any, sdkLanguage: string = 'Java') =>
  * Dashboard Results Component - Mirrors Vue Results.vue functionality
  * Handles both bar charts (Simplified) and line charts (Full) with identical data flow
  */
-export default function DashboardResults({ input, title, description, keyProp, selectedMetric = "duration_average_us", threads }: DashboardResultsProps) {
+export default function DashboardResults({ input, title, description, keyProp, selectedMetric = "duration_average_us", threads, availablePerformerVers }: DashboardResultsProps) {
   const [results, setResults] = useState<DashboardResponse | null>(null)
   const [errors, setErrors] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -167,11 +170,20 @@ export default function DashboardResults({ input, title, description, keyProp, s
   const sdkVersions: Record<string, string> = responseData?.sdkVersions ?? {}
   const formatVersion = (version: string) => formatPerfVersionLabel(sdkLanguage, version, sdkVersions[version])
 
-  const effectiveInput = useMemo(
+  const performerVerSelection = usePerformerVerSelection(availablePerformerVers ?? [], sdkLanguage)
+  // Held here because the selector moves to another card when the chart loads or is empty.
+  const [performerVerMenuOpen, setPerformerVerMenuOpen] = useState(false)
+  const performerVers = !isSingleRun && availablePerformerVers ? performerVerSelection.selected : undefined
+
+  const chartInput = useMemo(
     () => (!isSingleRun && activeVersion
       ? { ...(input as DashboardInput), selectedVersion: activeVersion }
       : input),
     [input, isSingleRun, activeVersion]
+  )
+  const effectiveInput = useMemo(
+    () => (performerVers ? { ...(chartInput as DashboardInput), performerVers } : chartInput),
+    [chartInput, performerVers]
   )
 
   // Memoize input serialization to prevent unnecessary re-renders
@@ -179,6 +191,10 @@ export default function DashboardResults({ input, title, description, keyProp, s
   const inputKey = useMemo(() => {
     return JSON.stringify(effectiveInput)
   }, [effectiveInput])
+
+  // Leaves out the performer versions. Another selection of those keeps the chart
+  // in place while it reloads, so the open menu in its footer does not move.
+  const chartKey = useMemo(() => JSON.stringify(chartInput), [chartInput])
 
   const query = useQuery({
     // CRITICAL FIX: Include title in queryKey to prevent cache conflicts between different chart types
@@ -211,9 +227,9 @@ export default function DashboardResults({ input, title, description, keyProp, s
   useEffect(() => {
     if (query.data && isMountedRef.current) {
       setResults(query.data)
-      resultsInputKeyRef.current = inputKey
+      resultsInputKeyRef.current = chartKey
     }
-  }, [query.data, inputKey])
+  }, [query.data, chartKey])
 
   // CRITICAL FIX: Simplified data fetching logic - React Query handles this automatically
   // Only manually refetch when keyProp changes (for SDK selection refresh)
@@ -288,7 +304,7 @@ export default function DashboardResults({ input, title, description, keyProp, s
   // Show the skeleton whenever the data on screen doesn't match the current input
   // (e.g. right after an SDK switch) as well as on the very first load. A new query
   // is always in flight in that window, so this resolves as soon as it returns.
-  const showingStaleData = !!results && resultsInputKeyRef.current !== inputKey
+  const showingStaleData = !!results && resultsInputKeyRef.current !== chartKey
 
   // Rendered above the chart on version-collapsed charts (horizontal scaling).
   // Kept visible across the reload so switching versions does not make it vanish.
@@ -308,7 +324,25 @@ export default function DashboardResults({ input, title, description, keyProp, s
     </div>
   ) : null
 
-  if ((isLoading && !results) || showingStaleData) {
+  const performerVersionSelect = performerVers ? (
+    <PerformerVersionSelect
+      open={performerVerMenuOpen}
+      onOpenChange={setPerformerVerMenuOpen}
+      available={availablePerformerVers ?? []}
+      selected={performerVers}
+      onToggle={performerVerSelection.toggle}
+    />
+  ) : null
+
+  // The bar chart has the selector in its own footer. This is for the cards shown in its place.
+  const performerVersionFooter = performerVersionSelect && (
+    <CardFooter className="justify-end px-6 py-3 border-t bg-slate-50">{performerVersionSelect}</CardFooter>
+  )
+
+  // isLoading and results are set in effects, so they lag behind the query on first render.
+  const awaitingFirstResult = !results && (isLoading || query.isFetching || !!query.data)
+
+  if (awaitingFirstResult || showingStaleData) {
     return (
       <Card className="w-full">
         <CardHeader>
@@ -328,6 +362,7 @@ export default function DashboardResults({ input, title, description, keyProp, s
             </div>
           </div>
         </CardContent>
+        {performerVersionFooter}
       </Card>
     )
   }
@@ -360,6 +395,7 @@ export default function DashboardResults({ input, title, description, keyProp, s
             </Button>
           </div>
         </CardContent>
+        {performerVersionFooter}
       </Card>
     )
   }
@@ -392,6 +428,7 @@ export default function DashboardResults({ input, title, description, keyProp, s
             No data available
           </div>
         </CardContent>
+        {performerVersionFooter}
       </Card>
     )
   }
@@ -433,6 +470,8 @@ export default function DashboardResults({ input, title, description, keyProp, s
             sdkVersion={sdkLanguage}
             sdkName={`${sdkLanguage} SDK`}
             formatVersion={formatVersion}
+            footerControls={performerVersionSelect}
+            showPerformerVer={(performerVers?.length ?? 0) > 1}
             queryInput={input}
             threads={threads}
           />
@@ -502,6 +541,7 @@ export default function DashboardResults({ input, title, description, keyProp, s
                         <TableHead className="w-[140px]">Date & Time</TableHead>
                         <TableHead className="w-[120px]">Run ID</TableHead>
                         <TableHead className="w-[120px]">SDK Version</TableHead>
+                        <TableHead className="w-[120px]">Performer Version</TableHead>
                         <TableHead className="w-[150px]">Cluster</TableHead>
                         <TableHead className="w-[150px]">Workload</TableHead>
                         <TableHead className="w-[150px]">Vars</TableHead>
@@ -557,6 +597,7 @@ export default function DashboardResults({ input, title, description, keyProp, s
                                   </div>
                                 )}
                               </TableCell>
+                              <TableCell>{run.params?.vars?.performerVer}</TableCell>
                               <TableCell className="p-2">
                                 <JsonPopup
                                   data={run.params?.cluster}

@@ -52,6 +52,7 @@ import { parsePerformerImage } from './performer-image';
 // Import consolidated utilities
 import { HorizontalAxisDynamicUtil } from './dashboard/axis';
 import { DashboardMappers } from './dashboard/mappers';
+import { comparePerformerVer, performerVerBarKey, toPerformerVer } from './dashboard/performer-versions';
 
 // Helper functions for creating dashboard inputs (moved from dashboard-client.ts)
 // Import centralized cluster configuration to eliminate duplication
@@ -146,7 +147,7 @@ export class DashboardService {
   // averaged like a release's runs. fit-cli's ingest keeps the last few commits,
   // a few runs each, and deletes the rest. Runs with no revision can't be told
   // apart, so they count as one commit, represented by its newest run alone.
-  // The data point is language+version on version-grouped charts, but
+  // The data point is language+version+performerVer on version-grouped charts, but
   // also includes the grouping value (e.g. horizontalScaling) elsewhere so a
   // scaling chart keeps one run per scaling factor rather than collapsing to one.
   private collapseMovingRuns(runs: Run[], groupingField: string, commitsShown: number): Run[] {
@@ -180,7 +181,16 @@ export class DashboardService {
 
   private movingRunKey(run: Run, groupingField: string): string {
     const grouping = DashboardMappers.parseFrom(run.params, groupingField.split('.'))
-    return `${run.impl["language"]}|${run.impl["version"]}|${grouping}`
+    return `${run.impl["language"]}|${run.impl["version"]}|${grouping}|${toPerformerVer(run.vars?.["performerVer"])}`
+  }
+
+  // The bar a run belongs to on a version chart, as a key that also splits by
+  // performerVer. Undefined when the run has no version.
+  private static versionBarKey(run: Run): string | undefined {
+    const version = run.impl?.["version"]
+    if (typeof version !== "string") return undefined
+    const grouping = commitGrouping(version, parsePerformerImage(run.impl["image"])?.revision)
+    return performerVerBarKey(grouping, toPerformerVer(run.vars?.["performerVer"]))
   }
 
   private groupingField(input: Input): string {
@@ -283,7 +293,7 @@ export class DashboardService {
         // buckets run_id index; aggregating via a CTE join instead makes it
         // seq-scan the whole buckets hypertable (orders of magnitude slower on
         // high-volume workloads like KV get).
-        const initial = await this.database.getRuns(input.databaseCompare, dbRep2)
+        const initial = await this.database.getRuns(input.databaseCompare, dbRep2, input.performerVers)
         matched = initial
         runs = this.filterRuns(initial, input)
         logger.info(`Matched ${initial.length} runs, filtered to ${runs.length}`)
@@ -298,7 +308,7 @@ export class DashboardService {
       } else if (yAxis.type == 'metric') {
         const va = yAxis as VerticalAxisMetric;
 
-        matched = await this.database.getRuns(input.databaseCompare, "{}",)
+        matched = await this.database.getRuns(input.databaseCompare, "{}", input.performerVers)
         runs = this.filterRuns(matched, input)
 
         logger.info(`Matched ${runs.length} runs`)
@@ -326,45 +336,48 @@ export class DashboardService {
       input.hAxis.type == 'dynamic' &&
       (input.hAxis as HorizontalAxisDynamic).resultType == ResultType.VERSION_SEMVER;
 
-    // Per bar ("3.12.0", "main@a1b2c3d"): the image of its newest-built run, and
-    // when that was built.
-    const newestByGrouping = new Map<string, Run>();
+    // The newest-built run of each bar ("3.12.0", "main@a1b2c3d"), split by performerVer.
+    const newestByBar = new Map<string, Run>();
     for (const run of runs!) {
-      const version = run.impl?.["version"];
-      if (typeof version !== "string") continue;
-      const grouping = commitGrouping(version, parsePerformerImage(run.impl["image"])?.revision);
-      const current = newestByGrouping.get(grouping);
+      const key = DashboardService.versionBarKey(run);
+      if (key === undefined) continue;
+      const current = newestByBar.get(key);
       if (!current || DashboardService.builtAt(run) > DashboardService.builtAt(current)) {
-        newestByGrouping.set(grouping, run);
+        newestByBar.set(key, run);
       }
     }
+    const newestRunOf = (bar: Result) => newestByBar.get(performerVerBarKey(bar.grouping, bar.performerVer));
 
     if (isVersionGrouping) {
-      const builtAt = (grouping: string) => {
-        const run = newestByGrouping.get(grouping);
-        return run ? DashboardService.builtAt(run) : undefined;
-      };
-      results.sort((a, b) => compareVersionGroupings(a.grouping, b.grouping, builtAt));
+      // One build time per grouping, as bars that share a grouping must stay side by side.
+      const builtAtByGrouping = new Map<string, number>();
+      results.forEach((bar) => {
+        const run = newestRunOf(bar);
+        if (!run) return;
+        const builtAt = DashboardService.builtAt(run);
+        builtAtByGrouping.set(bar.grouping, Math.max(builtAt, builtAtByGrouping.get(bar.grouping) ?? builtAt));
+      });
+      results.sort((a, b) =>
+        compareVersionGroupings(a.grouping, b.grouping, (grouping) => builtAtByGrouping.get(grouping)) ||
+        comparePerformerVer(a.performerVer, b.performerVer));
     }
 
-    // Attach performer-image metadata (params.impl.image) per grouping. Left
+    // Attach performer-image metadata (params.impl.image) per bar. Left
     // undefined when no run carries it.
-    if (Array.from(newestByGrouping.values()).some((run) => run.impl?.["image"])) {
+    if (Array.from(newestByBar.values()).some((run) => run.impl?.["image"])) {
       results.forEach((b) => {
-        const image = newestByGrouping.get(b.grouping)?.impl?.["image"];
+        const image = newestRunOf(b)?.impl?.["image"];
         b.image = image && typeof image === "object" ? (image as Record<string, unknown>) : null;
       });
     }
 
     // When each bar's most recent run happened: over its own runs where the query
-    // returned them, else (metric charts) over the runs of its version grouping.
+    // returned them, else over the runs of its version and performerVer.
     const runById = new Map(runs!.map((run) => [run.id, run]));
     results.forEach((b) => {
       const barRuns = Array.isArray(b.runIds) && b.runIds.length > 0
         ? b.runIds.map((id) => runById.get(id)).filter((run): run is Run => run !== undefined)
-        : runs!.filter((run) =>
-            typeof run.impl?.["version"] === "string" &&
-            commitGrouping(run.impl["version"] as string, parsePerformerImage(run.impl["image"])?.revision) === b.grouping);
+        : runs!.filter((run) => DashboardService.versionBarKey(run) === performerVerBarKey(b.grouping, b.performerVer));
       const latest = barRuns.reduce<Run | undefined>(
         (newest, run) => (!newest || Date.parse(run.datetime) > Date.parse(newest.datetime) ? run : newest),
         undefined,
@@ -416,6 +429,7 @@ export class DashboardService {
       const runs = this.filterRuns(await this.database.getRuns(
           input.databaseCompare,
           HorizontalAxisDynamicUtil.databaseRepresentation2(ha),
+          input.performerVers,
       ), input);
 
       return this.addGraphLineShared(runs, input);

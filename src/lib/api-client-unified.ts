@@ -208,10 +208,12 @@ export class UnifiedApiClient {
   }
 
   /**
-   * Get available versions
+   * Get the performer versions an SDK has runs for, highest first.
+   * Takes the language name the database uses.
    */
-  async getVersions(includeSnapshots = false, signal?: AbortSignal): Promise<ApiResponse<string[]>> {
-    return this.fetch(`/performance/runs?action=versions&includeSnapshots=${includeSnapshots}`, {}, signal)
+  async getPerformerVersions(databaseLanguage: string, signal?: AbortSignal): Promise<ApiResponse<number[]>> {
+    const searchParams = new URLSearchParams({ action: 'performerVers', sdk: databaseLanguage })
+    return this.fetch(`/performance/runs?${searchParams}`, {}, signal)
   }
 
   /**

@@ -141,6 +141,11 @@ export const LANGUAGE_MAP: Record<string, string> = {
   'Rust': 'Rust'
 } as const
 
+/** The impl.language value the database uses for an SDK name. */
+export function toDatabaseLanguage(language: string): string {
+  return LANGUAGE_MAP[language] || language
+}
+
 // Type exports for better type safety
 export type CoreOperation = typeof CORE_OPERATIONS[number]
 export type ScalingOperation = typeof SCALING_OPERATIONS[number]

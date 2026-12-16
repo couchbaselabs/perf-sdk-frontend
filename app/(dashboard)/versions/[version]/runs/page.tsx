@@ -14,6 +14,7 @@ import { Skeleton } from "@/src/components/ui/skeleton"
 import { RunSummary } from "@/src/types"
 import { AVAILABLE_METRICS } from "@/src/lib/config/constants"
 import { formatPerfVersionLabel } from "@/src/lib/sdk-version-service"
+import { PERFORMER_VER_PARAM, parsePerformerVerParam } from "@/src/lib/dashboard/performer-versions"
 
 // Extended RunSummary to include metric value for table display
 interface ExtendedRunSummary extends RunSummary {
@@ -42,6 +43,7 @@ export default function VersionRunsPage({ params }: { params: { version: string 
   const systemMetric = searchParams.get("systemMetric")
   const transactionThreads = searchParams.get("transactionThreads")
   const reactiveAPI = searchParams.get("reactiveAPI")
+  const performerVer = parsePerformerVerParam(searchParams.get(PERFORMER_VER_PARAM))
 
   // CRITICAL FIX: Determine correct metric unit based on query type AND selected metric
   const getMetricInfo = () => {
@@ -92,8 +94,9 @@ export default function VersionRunsPage({ params }: { params: { version: string 
     if (systemMetric) params.set('systemMetric', systemMetric)
     if (transactionThreads) params.set('transactionThreads', transactionThreads)
     if (reactiveAPI) params.set('reactiveAPI', reactiveAPI)
+    params.set(PERFORMER_VER_PARAM, String(performerVer))
     return params.toString()
-  }, [sdk, metric, runIdsParam, horizontalScaling, systemMetric, transactionThreads, reactiveAPI])
+  }, [sdk, metric, runIdsParam, horizontalScaling, systemMetric, transactionThreads, reactiveAPI, performerVer])
 
   // Load runs via React Query using the unified API (cached; ensures chart/table
   // consistency). Returns both the run summaries and the aggregated dashboard data.
@@ -212,6 +215,7 @@ export default function VersionRunsPage({ params }: { params: { version: string 
           systemMetric={systemMetric}
           transactionThreads={transactionThreads}
           reactiveAPI={reactiveAPI}
+          performerVer={performerVer}
         />
 
         <Card>

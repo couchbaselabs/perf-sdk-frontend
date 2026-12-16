@@ -12,7 +12,6 @@ export async function GET(request: NextRequest) {
     const limit = searchParams.get('limit');
     const excludeSnapshots = searchParams.get('excludeSnapshots') === 'true';
     const excludeGerrit = searchParams.get('excludeGerrit') === 'true';
-    const includeSnapshots = searchParams.get('includeSnapshots') === 'true';
 
     // Handle different actions
     if (action === 'clusters') {
@@ -22,11 +21,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(clusters);
     }
 
-    if (action === 'versions') {
-      // Get available SDK versions using optimized database query
+    if (action === 'performerVers') {
+      if (!sdk) {
+        return NextResponse.json({ error: 'sdk is required' }, { status: 400 });
+      }
       const database = await getDatabaseService();
-      const versions = await database.getDistinctSdkVersions(excludeSnapshots, excludeGerrit);
-      return NextResponse.json(versions);
+      const performerVers = await database.getPerformerVersions(sdk);
+      return NextResponse.json(performerVers);
     }
 
     // Handle regular run queries (with SDK and other filters)
