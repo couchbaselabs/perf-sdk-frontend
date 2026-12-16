@@ -372,7 +372,7 @@ export class DashboardService {
     }
 
     // When each bar's most recent run happened: over its own runs where the query
-    // returned them, else (metric charts) over the runs of its version and performerVer.
+    // returned them, else over the runs of its version and performerVer.
     const runById = new Map(runs!.map((run) => [run.id, run]));
     results.forEach((b) => {
       const barRuns = Array.isArray(b.runIds) && b.runIds.length > 0

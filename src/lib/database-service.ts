@@ -483,7 +483,7 @@ export class DatabaseService {
     const result = await this.pool.query(st);
     logger.timeEnd(label);
 
-    return DatabaseService.sort(result.rows.map((x: any) => new Result(x.grouping, x.value, toPerformerVer(x.performer_ver))), input);
+    return DatabaseService.sort(result.rows.map((x: any) => new Result(x.grouping, x.value, toPerformerVer(x.performer_ver), x.run_ids)), input);
   }
 
   private static sort(results: Result[], input: Input): Result[] {

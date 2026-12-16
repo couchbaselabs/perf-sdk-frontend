@@ -139,6 +139,14 @@ describe('charts', () => {
     ])
   })
 
+  test('metric bars carry the runs they cover, so a commit bar can link to them', async () => {
+    const runs = ['a', 'b'].map((id) => run(id, 'main', 2, { revision: 'aaaaaaa1' }))
+    const bars = [{ grouping: 'main@aaaaaaa', performer_ver: '2', value: 1, run_ids: ['a', 'b'] }]
+    const { response, aggregateSql } = await chart(asInput(createSystemMetricInput('.NET', 'processCpu'), [2]), runs, bars)
+    expect(aggregateSql).toContain('array_agg(DISTINCT run_id) AS run_ids')
+    expect(response.results[0].runIds).toEqual(['a', 'b'])
+  })
+
   test('scaling bars sort by thread count, then performerVer', async () => {
     const bars = [['20', '2'], ['1', '2'], ['20', '1']].map(([grouping, performer_ver]) => ({ grouping, performer_ver, value: 1 }))
     const { response } = await chart(asInput(createHorizontalScalingInput('.NET'), [1, 2]), [run('a', '3.10.2', 1)], bars)

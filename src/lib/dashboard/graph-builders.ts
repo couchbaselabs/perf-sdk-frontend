@@ -77,8 +77,8 @@ export function buildSimplifiedMetricQuery(
 
   return `WITH 
     r AS (SELECT * FROM runs WHERE id in ('${runIds.join("','")}')),
-    joined AS (SELECT ${COMMIT_GROUPING_SQL} AS groupBy, ${PERFORMER_VER_SQL} AS performer_ver, CAST(metrics.metrics::jsonb->>'${yAxis.metric}' AS FLOAT) AS metric FROM metrics JOIN r ON metrics.run_id = r.id)
-    SELECT groupBy AS grouping, performer_ver, ${mergingOp}(metric) AS value FROM joined GROUP BY groupBy, performer_ver;`
+    joined AS (SELECT ${COMMIT_GROUPING_SQL} AS groupBy, ${PERFORMER_VER_SQL} AS performer_ver, r.id AS run_id, CAST(metrics.metrics::jsonb->>'${yAxis.metric}' AS FLOAT) AS metric FROM metrics JOIN r ON metrics.run_id = r.id)
+    SELECT groupBy AS grouping, performer_ver, ${mergingOp}(metric) AS value, array_agg(DISTINCT run_id) AS run_ids FROM joined GROUP BY groupBy, performer_ver;`
 }
 
 // Build query for runs with buckets (used by full line graph)
