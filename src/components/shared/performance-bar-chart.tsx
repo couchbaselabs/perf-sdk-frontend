@@ -27,10 +27,13 @@ import { parsePerformerImage, describeChangeLink } from "@/src/lib/performer-ima
 import { SNAPSHOT_BAR_COLORS, snapshotBarColors } from "@/src/shared/charts/colors"
 import { classifyVersion } from "@/src/lib/core-ui-utilities"
 import { exportChartToCSV } from "@/src/lib/utils/exports"
+import { performerVerBarKey, performerVerTag, versionRunsHref } from "@/src/lib/dashboard/performer-versions"
 import { usePerformanceBarChart } from '@/src/shared/charts/use-performance-bar-chart'
 
 
 // Using shared CustomLegend component
+
+const barKey = (bar: { name: string; performerVer?: number | null }) => performerVerBarKey(bar.name, bar.performerVer)
 
 interface PerformanceBarChartProps {
   title: string
@@ -49,6 +52,10 @@ interface PerformanceBarChartProps {
   sdkName?: string
   // Display label for a version on the x-axis, tooltip and details. Data keeps the raw version.
   formatVersion?: (version: string) => string
+  // Adds each bar's performer version to its axis label, for charts that show several.
+  showPerformerVer?: boolean
+  // Extra controls for the footer, left of its buttons
+  footerControls?: React.ReactNode
   baselineClusterVersion?: string
   queryInput?: any // CRITICAL FIX: Add original query input to determine chart type
   threads?: number // Thread count for dynamic badge display
@@ -70,6 +77,8 @@ export default function PerformanceBarChart({
   sdkVersion,
   sdkName,
   formatVersion,
+  showPerformerVer = false,
+  footerControls,
   queryInput,
   threads = 20,
 }: PerformanceBarChartProps) {
@@ -88,6 +97,7 @@ export default function PerformanceBarChart({
     toggleChartType,
     processedData,
     averageValue,
+    performerVerAverages,
     hasMultipleClusterVersions,
     uniqueClusterVersions,
     handleBarClick,
@@ -97,6 +107,17 @@ export default function PerformanceBarChart({
 
   const snapshotColors = snapshotBarColors(Array.isArray(processedData) ? processedData.map((d) => d?.name) : [])
 
+  // Bars can share a name, so the axis uses unique bar keys and this maps them to labels.
+  const axisLabels = new Map<string, string>()
+  const shownPerformerVers = new Set<number>()
+  if (Array.isArray(processedData)) {
+    for (const bar of processedData) {
+      const label = formatVersion ? formatVersion(bar.name) : bar.name
+      const showTag = showPerformerVer && bar.performerVer != null
+      if (showTag) shownPerformerVers.add(bar.performerVer)
+      axisLabels.set(barKey(bar), showTag ? `${label} (${performerVerTag(bar.performerVer)})` : label)
+    }
+  }
 
   // Show all bars to match Vue.js behavior - no artificial limits
 
@@ -142,6 +163,9 @@ export default function PerformanceBarChart({
             </Button>
           </div>
         </CardContent>
+        {footerControls && (
+          <CardFooter className="justify-end px-6 py-3 border-t bg-slate-50">{footerControls}</CardFooter>
+        )}
       </Card>
     )
   }
@@ -303,14 +327,15 @@ export default function PerformanceBarChart({
                       return {
                         x: state.activeCoordinate.x,
                         payload: state.activePayload,
-                        label: state.activeLabel,
+                        // activeLabel is the bar key, so take the raw name from the bar.
+                        label: state.activePayload[0].payload?.name,
                       }
                     })
                   }
                 }}
               >
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="#94a3b8" tickFormatter={formatVersion} />
+                <XAxis dataKey={barKey} tick={{ fontSize: 12 }} stroke="#94a3b8" tickFormatter={(key) => axisLabels.get(key) ?? key} />
                 <YAxis
                   tick={{ fontSize: 12 }}
                   stroke="#94a3b8"
@@ -423,7 +448,8 @@ export default function PerformanceBarChart({
           </div>
         </div>
         {/* Legend for the special non-release bar colors actually present in the chart:
-            each branch by name, then main, then PR/Gerrit builds. */}
+            each branch by name, then main, then PR/Gerrit builds. Then what the performer
+            version tags on the axis labels mean. */}
         {Array.isArray(processedData) && (() => {
           const kinds = new Set<string>(
             processedData.map((d) => classifyVersion(typeof d?.name === "string" ? d.name : ""))
@@ -433,7 +459,7 @@ export default function PerformanceBarChart({
             ...(kinds.has("main") ? [{ key: "main", color: SNAPSHOT_BAR_COLORS.main, label: "main" }] : []),
             ...(kinds.has("gerrit") ? [{ key: "gerrit", color: SNAPSHOT_BAR_COLORS.gerrit, label: "PR / Gerrit" }] : []),
           ]
-          if (items.length === 0) return null
+          if (items.length === 0 && shownPerformerVers.size === 0) return null
           return (
             <div className="flex flex-wrap gap-4 justify-center px-4 pb-2 -mt-6">
               {items.map((i) => (
@@ -442,10 +468,15 @@ export default function PerformanceBarChart({
                   <span className="text-xs text-muted-foreground">{i.label}</span>
                 </div>
               ))}
+              {Array.from(shownPerformerVers).sort((a, b) => a - b).map((version) => (
+                <span key={`performer-${version}`} className="text-xs text-muted-foreground">
+                  {performerVerTag(version)} = performer version {version}
+                </span>
+              ))}
             </div>
           )
         })()}
-        <CardFooter className="flex items-center justify-between px-6 py-3 border-t bg-slate-50">
+        <CardFooter className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 border-t bg-slate-50">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <TooltipProvider>
               <Tooltip>
@@ -454,17 +485,26 @@ export default function PerformanceBarChart({
                     <Info className="h-4 w-4" />
                     Average:{" "}
                     <span className="font-medium text-foreground">
-                      {averageValue.toFixed(2)} {metricUnit}
+                      {performerVerAverages.length > 1
+                        ? performerVerAverages
+                            .map((average) => `${performerVerTag(average.performerVer)} ${average.value.toFixed(2)} ${metricUnit}`)
+                            .join(", ")
+                        : `${averageValue.toFixed(2)} ${metricUnit}`}
                     </span>
                   </div>
                 </TooltipTrigger>
                 <TooltipContent>
-                  <p>Average value across all versions</p>
+                  <p>
+                    {performerVerAverages.length > 1
+                      ? "Average value across all versions, for each performer version"
+                      : "Average value across all versions"}
+                  </p>
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {footerControls}
             <Button variant="outline" size="sm" className="h-8 gap-1" onClick={onRefresh}>
               <RefreshCw className="h-3.5 w-3.5" />
               Reload
@@ -501,7 +541,15 @@ export default function PerformanceBarChart({
                 : // Standard view details
                   processedData.map((item, i) => (
                     <Link
-                      href={`/versions/${encodeURIComponent(item.name)}/runs?metric=${encodeURIComponent(metric)}&sdk=${encodeURIComponent(sdkVersion || "")}${item.runIds?.length ? `&runIds=${encodeURIComponent(item.runIds.join(","))}` : ""}`}
+                      href={versionRunsHref(
+                        item.name,
+                        new URLSearchParams({
+                          metric,
+                          sdk: sdkVersion || "",
+                          ...(item.runIds?.length ? { runIds: item.runIds.join(",") } : {}),
+                        }),
+                        item.performerVer
+                      )}
                       key={i}
                       className="flex flex-col items-center p-3 rounded-md border hover:bg-slate-50 transition-colors"
                       style={{ borderColor: multiClusterMode ? item.clusterColor.replace("0.7", "0.3") : undefined }}
@@ -510,6 +558,9 @@ export default function PerformanceBarChart({
                       <span className="text-xs text-muted-foreground mt-1">
                         {item.value.toFixed(2)} {metricUnit}
                       </span>
+                      {item.performerVer != null && (
+                        <span className="text-xs text-muted-foreground">Performer version {item.performerVer}</span>
+                      )}
                       {multiClusterMode && (
                         <div className="flex items-center mt-2 text-xs">
                           <div className="w-2 h-2 rounded-full mr-1" style={{ backgroundColor: item.clusterColor }} />

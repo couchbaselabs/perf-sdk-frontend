@@ -16,6 +16,7 @@ import {
 import { versionCompare } from "./core-ui-utilities";
 import type { DatabaseIngesterRun } from "@/src/types/database";
 import { buildSimplifiedGraphQuery, buildSimplifiedMetricQuery, buildRunsWithBucketsQuery, buildRunsWithMetricsQuery } from '@/src/lib/dashboard/graph-builders'
+import { comparePerformerVer, toPerformerVer } from '@/src/lib/dashboard/performer-versions'
 import { logger } from '@/src/lib/utils/logger'
 
 export class Run {
@@ -95,10 +96,13 @@ export class Result {
   image?: Record<string, unknown> | null;
   // When the most recent of this grouping's runs happened (runs.datetime), if known.
   lastRun?: string | null;
+  // The vars.performerVer all of this bar's runs share. Null when they have none.
+  performerVer: number | null;
 
-  constructor(grouping: string, value: number, runIds?: string[]) {
+  constructor(grouping: string, value: number, performerVer: number | null, runIds?: string[]) {
     this.grouping = grouping;
     this.value = value;
+    this.performerVer = performerVer;
     this.runIds = runIds
   }
 }
@@ -155,7 +159,8 @@ export class DatabaseService {
   // set (same SDK, cluster and grouping). Caching the in-flight promise both
   // de-duplicates those concurrent calls (single-flight) and serves repeats for a
   // few seconds. Run data is append-only history, so brief staleness is harmless.
-  // Keyed on the compare object as received, before null fields are stripped.
+  // Keyed on the compare object as received, before null fields are stripped, plus
+  // the grouping and the performer versions.
   private getRunsCache = new Map<string, { expires: number; promise: Promise<Array<Run>> }>()
   private static readonly GET_RUNS_CACHE_TTL_MS = 30_000
 
@@ -174,8 +179,9 @@ export class DatabaseService {
    * Used for both the Simplified and Full graphs. Thin caching and
    * de-duplicating wrapper around getRunsUncached.
    */
-  async getRuns(compare: DatabaseCompare, groupBy: string): Promise<Array<Run>> {
-    const key = `${JSON.stringify(compare)}|${groupBy}`
+  async getRuns(compare: DatabaseCompare, groupBy: string, performerVers?: readonly number[]): Promise<Array<Run>> {
+    const sortedVers = performerVers && [...performerVers].sort((a, b) => a - b)
+    const key = `${JSON.stringify(compare)}|${groupBy}|${sortedVers ? sortedVers.join(',') : 'any'}`
     const now = Date.now()
 
     // Sweep expired entries so the cache can't grow unbounded over time.
@@ -189,7 +195,7 @@ export class DatabaseService {
       return cached.promise
     }
 
-    const promise = this.getRunsUncached(compare, groupBy)
+    const promise = this.getRunsUncached(compare, groupBy, sortedVers)
     this.getRunsCache.set(key, { expires: now + DatabaseService.GET_RUNS_CACHE_TTL_MS, promise })
 
     // Never cache a failure: drop the entry on rejection so the next call retries.
@@ -203,13 +209,22 @@ export class DatabaseService {
     return promise
   }
 
-  private async getRunsUncached(compare: DatabaseCompare, groupBy: string): Promise<Array<Run>> {
+  private async getRunsUncached(compare: DatabaseCompare, groupBy: string, performerVers?: readonly number[]): Promise<Array<Run>> {
     logger.debug(`getRuns called with:`, {
       compare: JSON.stringify(compare, null, 2),
-      groupBy: groupBy
+      groupBy: groupBy,
+      performerVers
     })
     
     let excludedFields = this.findAndRemoveExcluded(compare);
+
+    // groupBy is a text[] literal such as "{impl,version}". "{}" removes nothing.
+    const params: unknown[] = [JSON.stringify(compare), groupBy]
+    let performerVerCondition = ''
+    if (performerVers) {
+      params.push(performerVers.map(String))
+      performerVerCondition = `AND (params->'vars'->>'performerVer') = ANY($${params.length}::text[])`
+    }
 
     const st = `SELECT
                 params as params,
@@ -221,16 +236,15 @@ export class DatabaseService {
                 id as run_id,
                 datetime
               FROM runs
-              where (params) @>
-                        ('${JSON.stringify(
-                          compare, null, 2
-                        )}'::jsonb #- '${groupBy}')`;
+              where (params) @> ($1::jsonb #- $2::text[])
+                ${performerVerCondition}`;
     
-    logger.debug(`getRuns SQL:`, st)
+    logger.debug(`getRuns SQL:`, st, params)
     
-    const label = "getRuns: " + st
+    // The params keep the labels of concurrent calls apart.
+    const label = `getRuns: ${st} ${JSON.stringify(params)}`
     logger.time(label);
-    const rows = await this.pool.query(st);
+    const rows = await this.pool.query(st, params);
     logger.timeEnd(label)
     
     let runs = rows.rows.map((x: any) => {
@@ -332,26 +346,21 @@ export class DatabaseService {
     return result.rows
   }
 
-  // Optimized method to get distinct SDK versions without loading all data
-  async getDistinctSdkVersions(excludeSnapshots: boolean = false, excludeGerrit: boolean = false): Promise<string[]> {
-    const conditions: string[] = ["params->'impl'->>'version' IS NOT NULL"];
-    
-    if (excludeSnapshots) {
-      conditions.push(`NOT ${DatabaseService.SNAPSHOT_VERSION_SQL}`);
-    }
-    if (excludeGerrit) {
-      conditions.push(`NOT ${DatabaseService.GERRIT_VERSION_SQL}`);
-    }
-
+  // The vars.performerVer values that runs of an SDK have, highest first.
+  // `language` is the impl.language value in the database.
+  async getPerformerVersions(language: string): Promise<number[]> {
     const st = `
-      SELECT DISTINCT params->'impl'->>'version' as version 
-      FROM runs 
-      WHERE ${conditions.join(' AND ')}
-      ORDER BY version
+      SELECT DISTINCT params->'vars'->>'performerVer' as performer_ver
+      FROM runs
+      WHERE params->'impl'->>'language' = $1
+        AND jsonb_typeof(params->'vars'->'performerVer') = 'number'
     `;
-    
-    const result = await this.pool.query(st);
-    return result.rows.map(row => row.version).filter(v => v);
+
+    const result = await this.pool.query<{ performer_ver: string }>(st, [language]);
+    return result.rows
+      .map(row => Number(row.performer_ver))
+      .filter(Number.isInteger)
+      .sort((a, b) => b - a);
   }
 
   // Optimized method to get distinct cluster versions without loading all data  
@@ -461,7 +470,7 @@ export class DatabaseService {
     const result = await this.pool.query(st);
     logger.timeEnd(label);
 
-    return DatabaseService.sort(result.rows.map((x: any) => new Result(x.grouping, x.value, x.run_ids)), input)
+    return DatabaseService.sort(result.rows.map((x: any) => new Result(x.grouping, x.value, toPerformerVer(x.performer_ver), x.run_ids)), input)
   }
 
   async getSimplifiedGraphForMetric(runIds: readonly string[],
@@ -474,7 +483,7 @@ export class DatabaseService {
     const result = await this.pool.query(st);
     logger.timeEnd(label);
 
-    return DatabaseService.sort(result.rows.map((x: any) => new Result(x.grouping, x.value)), input);
+    return DatabaseService.sort(result.rows.map((x: any) => new Result(x.grouping, x.value, toPerformerVer(x.performer_ver))), input);
   }
 
   private static sort(results: Result[], input: Input): Result[] {
@@ -500,7 +509,7 @@ export class DatabaseService {
 
       // console.info(`${a} vs ${b} with ${resultType} = ${out}`)
 
-      return out
+      return out || comparePerformerVer(x.performerVer, y.performerVer)
     })
 
     // results.forEach(v => console.info(`Post-sort: ${v.grouping} = ${v.value}`))

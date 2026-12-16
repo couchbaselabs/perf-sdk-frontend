@@ -12,6 +12,9 @@ interface TabsSectionProps {
   currentSdk: string
   perfLanguage?: string
   clusterVersion: string
+  availablePerformerVers: number[]
+  // Shown instead of the charts while they cannot be requested
+  chartsNotice?: React.ReactNode
   excludeSnapshots: boolean
   excludeGerrit: boolean
   reloadTrigger: number
@@ -36,6 +39,8 @@ export function TabsSection({
   currentSdk,
   perfLanguage,
   clusterVersion,
+  availablePerformerVers,
+  chartsNotice,
   excludeSnapshots,
   excludeGerrit,
   reloadTrigger,
@@ -67,10 +72,11 @@ export function TabsSection({
           onMetricChange={onMetricChange}
         />
         
-        <OperationsSection
+        {chartsNotice ?? <OperationsSection
           currentSdk={currentSdk}
           perfLanguage={perfLanguage}
           clusterVersion={clusterVersion}
+          availablePerformerVers={availablePerformerVers}
           excludeSnapshots={excludeSnapshots}
           excludeGerrit={excludeGerrit}
           selectedMetric={selectedMetric}
@@ -85,7 +91,7 @@ export function TabsSection({
           toggleTransaction={toggleTransaction}
           visibleApiComparisons={visibleApiComparisons}
           toggleApiComparison={toggleApiComparison}
-        />
+        />}
         
         {/* Additional sections can be added here */}
         {children}

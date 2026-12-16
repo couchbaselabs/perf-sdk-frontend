@@ -105,7 +105,8 @@ export function isMovingVersion(version: string | undefined | null): boolean {
 }
 
 /**
- * How many of a moving version's most recent commits get a bar on version charts.
+ * How many of a moving version's most recent commits get a bar on version charts,
+ * for each performer version.
  * fit-cli's ingest keeps the last MOVING_COMMITS_KEPT (10) commits per branch,
  * so this should not exceed that.
  */

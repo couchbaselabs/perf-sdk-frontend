@@ -7,6 +7,7 @@ import {
   SituationalRunQuery, 
   SituationalRunAndRunQuery 
 } from '@/src/lib/dashboard/dashboard-query-types'
+import { isPerformerVerList } from '@/src/lib/dashboard/performer-versions'
 
 /**
  * GET /api/dashboard/filtered
@@ -90,6 +91,7 @@ export async function handleQueryPost(request: NextRequest) {
   if (!query.databaseCompare) errors.push('databaseCompare is required')
   if (!query.graphType) errors.push('graphType is required')
   if (typeof query.trimmingSeconds !== 'number') errors.push('trimmingSeconds must be a number')
+  if (query.performerVers !== undefined && !isPerformerVerList(query.performerVers)) errors.push('performerVers must be an array of integers')
 
   if (errors.length > 0) {
     return NextResponse.json({ 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDatabaseService, getDashboardService } from '@/src/lib/database-connection-pool'
 import { logger } from '@/src/lib/utils/logger'
 import { buildDashboardInputForVersion } from '@/src/lib/dashboard/query-factory'
+import { PERFORMER_VER_PARAM, parsePerformerVerParam } from '@/src/lib/dashboard/performer-versions'
 
 /**
  * GET /api/runs/version/[version]
@@ -14,6 +15,7 @@ import { buildDashboardInputForVersion } from '@/src/lib/dashboard/query-factory
  * - sdk: The SDK language (e.g., 'Java', 'Python')
  * - metric: The metric to aggregate (default: 'duration_average_us')
  * - runIds: Comma-separated list of specific run IDs (optional)
+ * - performerVer: The performer version the chart value is for (default: 1)
  * 
  * Returns:
  * - runs: Array of run details
@@ -37,6 +39,7 @@ export async function GET(
     const systemMetric = searchParams.get('systemMetric')
     const transactionThreads = searchParams.get('transactionThreads')
     const reactiveAPI = searchParams.get('reactiveAPI')
+    const performerVer = parsePerformerVerParam(searchParams.get(PERFORMER_VER_PARAM))
     
     const runIds = runIdsParam 
       ? Array.from(new Set(runIdsParam.split(',').map(s => s.trim()).filter(Boolean)))
@@ -56,7 +59,8 @@ export async function GET(
       horizontalScaling,
       systemMetric,
       transactionThreads,
-      reactiveAPI
+      reactiveAPI,
+      performerVer
     })
     
     const dashboardService = await getDashboardService()

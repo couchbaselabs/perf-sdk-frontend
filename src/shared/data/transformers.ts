@@ -199,6 +199,7 @@ export const DataTransformers = {
           return {
             name: result.grouping,
             value: Number(result.value) || 0,
+            performerVer: result.performerVer ?? null,
             runIds: runIdsArray,
             runCount: runIdsArray.length,
             image: result.image ?? null,

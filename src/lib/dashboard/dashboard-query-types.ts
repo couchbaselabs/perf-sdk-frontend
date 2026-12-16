@@ -204,6 +204,9 @@ export interface Input {
   // carries it, in which case the latest release is shown.
   readonly selectedVersion?: string;
 
+  // Only match runs with one of these vars.performerVer values.  Absent matches any run, an empty array matches none.
+  readonly performerVers?: number[];
+
   // Annotations are lines, labels etc. that are overlaid on the chart.  They are only supported if graphType==FULL.
   readonly annotations: Array<AnnotationsRunEvents>;
 }

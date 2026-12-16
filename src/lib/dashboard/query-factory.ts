@@ -16,9 +16,14 @@ export type VersionQueryParams = {
   systemMetric?: string | null
   transactionThreads?: string | null
   reactiveAPI?: string | null
+  performerVer: number
 }
 
 export function buildDashboardInputForVersion(params: VersionQueryParams): Input {
+  return { ...baseInputForVersion(params), performerVers: [params.performerVer] }
+}
+
+function baseInputForVersion(params: VersionQueryParams): Input {
   const { sdk, metric, horizontalScaling, systemMetric, transactionThreads, reactiveAPI } = params
 
   if (horizontalScaling) {
